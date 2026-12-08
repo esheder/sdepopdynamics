@@ -303,7 +303,57 @@ where
 /// exit_time(1000., 900., 1100., 1e-3, func);
 ///
 /// ```
-pub fn exit_time<F, N1, N2, N3>(n0: N1, low: N3, high: N3, dt: f64, mut f: F) -> f64
+pub fn exit_time<F, N1, N2, N3>(n0: N1, low: N3, high: N3, dt: f64, f: F) -> f64
+where
+    F: FnMut(N1, f64) -> N2,
+    N1: Into<f64> + Copy,
+    N2: Into<N1>,
+    N3: Into<f64>,
+{
+    exit_time_and_side(n0, low, high, dt, f).0
+}
+
+/// Which bound a population path crossed when it left the band.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ExitSide {
+    /// The population reached the low bound or went below it.
+    Low,
+    /// The population reached the high bound or went above it.
+    High,
+}
+
+impl ExitSide {
+    /// A short name for the side, used for output.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ExitSide::Low => "low",
+            ExitSide::High => "high",
+        }
+    }
+}
+
+/// Like [`exit_time`], but also returns which bound the path crossed.
+///
+/// If the initial population is already outside the band, the exit time is 0 and the side is the
+/// bound it is beyond.
+///
+/// # Examples
+///
+/// ```
+/// use popfeedback::{Parameters, sample_sde_at_time, exit_time_and_side};
+/// use rand::rng;
+/// let par = Parameters {a1: 1., a2: 1., b1: 0., b2: 0., I: 500., multiplicity: vec![0.5, 0.5]};
+/// let func = |x: f64, y| sample_sde_at_time(&par, x, y, 1e-4, &mut rng());
+/// let (time, side) = exit_time_and_side(1000., 900., 1100., 1e-3, func);
+///
+/// ```
+pub fn exit_time_and_side<F, N1, N2, N3>(
+    n0: N1,
+    low: N3,
+    high: N3,
+    dt: f64,
+    mut f: F,
+) -> (f64, ExitSide)
 where
     F: FnMut(N1, f64) -> N2,
     N1: Into<f64> + Copy,
@@ -320,7 +370,12 @@ where
         psize = n.into();
         now += dt;
     }
-    now
+    let side = if psize <= low {
+        ExitSide::Low
+    } else {
+        ExitSide::High
+    };
+    (now, side)
 }
 
 /// Run a sampling function once per seed on the current rayon thread pool.
@@ -452,6 +507,33 @@ mod tests {
         let sde = |x: f64, y| super::sample_sde_at_time(&p, x, y, 1e-4, &mut rand::rng());
         let exit = super::exit_time(50., 20., 100., 1e-3, sde);
         assert!(exit > 0., "Exit time not positive: {}", exit);
+    }
+
+    #[test]
+    fn exit_side_matches_starting_side_when_outside_bounds() {
+        let stay = |x: f64, _y: f64| x;
+        assert_eq!(
+            super::exit_time_and_side(4., 20., 100., 1e-3, stay),
+            (0., super::ExitSide::Low)
+        );
+        assert_eq!(
+            super::exit_time_and_side(150., 20., 100., 1e-3, stay),
+            (0., super::ExitSide::High)
+        );
+    }
+
+    #[test]
+    fn exit_side_follows_path_direction() {
+        let up = |x: f64, _y: f64| x + 1.;
+        let down = |x: f64, _y: f64| x - 1.;
+        assert_eq!(
+            super::exit_time_and_side(50., 20., 100., 1., up),
+            (50., super::ExitSide::High)
+        );
+        assert_eq!(
+            super::exit_time_and_side(50., 20., 100., 1., down),
+            (30., super::ExitSide::Low)
+        );
     }
 
     fn serial_and_on_threads<T, F>(seeds: &[u64], threads: usize, f: F) -> (Vec<T>, Vec<T>)

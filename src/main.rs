@@ -180,30 +180,29 @@ fn main() {
             high,
             step,
         } => {
-            let (results, computation_times): (Vec<f64>, Vec<f64>) =
-                popfeedback::sample_seeds(&seeds, |rng: &mut ChaCha20Rng| {
-                    let start = Instant::now();
-                    let exit_time = match model {
-                        Model::Branching { .. } => {
-                            let fun =
-                                |x, y| popfeedback::sample_branching_at_time(&params, x, y, rng);
-                            popfeedback::exit_time(args.n, low, high, step, fun)
-                        }
-                        Model::Sde { dt } => {
-                            let fun =
-                                |x, y| popfeedback::sample_sde_at_time(&params, x, y, dt, rng);
-                            let n0: f64 = args.n.into();
-                            popfeedback::exit_time(n0, low, high, step, fun)
-                        }
-                    };
-                    progress.inc(1);
-                    (exit_time, start.elapsed().as_secs_f64())
-                })
-                .into_iter()
-                .unzip();
+            let samples = popfeedback::sample_seeds(&seeds, |rng: &mut ChaCha20Rng| {
+                let start = Instant::now();
+                let (exit_time, side) = match model {
+                    Model::Branching { .. } => {
+                        let fun = |x, y| popfeedback::sample_branching_at_time(&params, x, y, rng);
+                        popfeedback::exit_time_and_side(args.n, low, high, step, fun)
+                    }
+                    Model::Sde { dt } => {
+                        let fun = |x, y| popfeedback::sample_sde_at_time(&params, x, y, dt, rng);
+                        let n0: f64 = args.n.into();
+                        popfeedback::exit_time_and_side(n0, low, high, step, fun)
+                    }
+                };
+                progress.inc(1);
+                (exit_time, side, start.elapsed().as_secs_f64())
+            });
+            let results: Vec<f64> = samples.iter().map(|s| s.0).collect();
+            let sides: Vec<&str> = samples.iter().map(|s| s.1.as_str()).collect();
+            let computation_times: Vec<f64> = samples.iter().map(|s| s.2).collect();
             df!(
             "Seed" => seeds,
             "Exit Time" => results,
+            "Exit Side" => sides,
             "Computation Time" => computation_times,
                     )
             .expect("Data is created by us and should never fail")
